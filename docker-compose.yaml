@@ -1,0 +1,121 @@
+# Общие настройки для сервисов Airflow
+x-airflow-common:
+  &airflow-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment:
+    &airflow-env
+    # Основная конфигурация Airflow
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__CORE__LOAD_DEFAULT_CONNECTIONS: 'false'
+    AIRFLOW__CORE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__WEBSERVER__SECRET_KEY: 'super-secret-key'
+    AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://airflow:airflow@postgres/airflow
+    AIRFLOW__CELERY__BROKER_URL: redis://redis:6379/0
+
+    MONGO_HOST: mongodb
+    MONGO_DB: ${MONGO_DB}
+    MONGO_COLLECTION: ${MONGO_COLLECTION}
+    MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+    MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+  # Монтирование локальных папок в контейнер
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./data:/opt/airflow/data
+    - ./logs:/opt/airflow/logs
+    - airflow_home:/opt/airflow
+  # Установка UID/GID
+  user: "${AIRFLOW_UID}:0"
+  depends_on:
+    redis:
+      condition: service_healthy
+    postgres:
+      condition: service_healthy
+
+services:
+  # ----------------------------------------------------------------------
+  # 1. База данных для Airflow (Metadata DB)
+  # ----------------------------------------------------------------------
+  postgres:
+    image: postgres:13
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 5
+    restart: always
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  # ----------------------------------------------------------------------
+  # 2. Брокер сообщений для Airflow (Redis)
+  # ----------------------------------------------------------------------
+  redis:
+    image: redis:latest
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
+    restart: always
+
+  # ----------------------------------------------------------------------
+  # 3. База данных для airflow_project (MongoDB)
+  # ----------------------------------------------------------------------
+  mongodb:
+    image: mongo:latest
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+    ports:
+      - "${MONGO_PORT}:27017"
+    volumes:
+      - ./mongo_data:/data/db
+    restart: always
+
+  # ----------------------------------------------------------------------
+  # 4. Инициализация Airflow (установка зависимостей и миграция БД)
+  # ----------------------------------------------------------------------
+  airflow-init:
+    <<: *airflow-common
+    # Установка Python-зависимостей и создание пользователя
+    command: bash -c "airflow db migrate && airflow users create --username airflow --password airflow --firstname Airflow --lastname User --role Admin --email admin@example.com"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  # ----------------------------------------------------------------------
+  # 5. Веб-сервер Airflow (UI)
+  # ----------------------------------------------------------------------
+  airflow-webserver:
+    <<: *airflow-common
+    command: airflow webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 30s
+      retries: 3
+    restart: always
+
+  # ----------------------------------------------------------------------
+  # 6. Планировщик Airflow (Scheduler)
+  # ----------------------------------------------------------------------
+  airflow-scheduler:
+    <<: *airflow-common
+    command: airflow scheduler
+    restart: always
+
+volumes:
+  pg_data:
+  airflow_home:
+  mongo_data:

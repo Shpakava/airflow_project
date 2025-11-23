@@ -1,0 +1,7 @@
+apache-airflow==2.8.2
+apache-airflow-providers-mongo
+apache-airflow-providers-http
+pandas~=2.3.3
+pymongo~=4.15.3
+apache-airflow-providers-mongo
+pendulum~=3.1.0
